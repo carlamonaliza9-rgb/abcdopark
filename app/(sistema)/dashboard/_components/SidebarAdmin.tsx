@@ -114,6 +114,10 @@ export default function SidebarAdmin({ children }: { children?: React.ReactNode 
               <Link href="/admin/alunos" onClick={fecharMenuMobile} className="block p-2.5 rounded-lg text-blue-900 hover:bg-blue-600/20 hover:text-blue-700 text-sm md:text-xl font-bold transition-all shrink-0">
                 👨‍🎓 Alunos
               </Link>
+
+              <Link href="/admin/matriculas" onClick={fecharMenuMobile} className="block p-2.5 rounded-lg text-blue-900 hover:bg-blue-600/20 hover:text-blue-700 text-sm md:text-xl font-bold transition-all shrink-0">
+                📝 Matrículas e Rematrículas
+              </Link>
             </>
           )}
 

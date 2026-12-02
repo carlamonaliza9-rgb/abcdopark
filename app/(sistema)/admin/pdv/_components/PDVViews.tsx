@@ -964,9 +964,9 @@ export function ModalCheckout({ aberto, setAberto, carrinho, subtotalCarrinho, a
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto bg-slate-50 flex flex-col lg:flex-row">
+        <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(300px,2fr)]">
           
-          <div className="flex-[3] p-6 space-y-6">
+          <div className="min-w-0 p-6 space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block truncate">Data Pagamento</label>
@@ -1105,7 +1105,7 @@ export function ModalCheckout({ aberto, setAberto, carrinho, subtotalCarrinho, a
             )}
           </div>
 
-          <div className="flex-[2] bg-white border-l border-slate-100 flex flex-col">
+          <div className="min-w-0 bg-white border-t lg:border-t-0 lg:border-l border-slate-100 flex flex-col">
             <div className="p-6 flex-1 space-y-4">
               <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest border-b border-slate-100 pb-2">Resumo Final</h4>
               
@@ -1113,9 +1113,9 @@ export function ModalCheckout({ aberto, setAberto, carrinho, subtotalCarrinho, a
                 {carrinho.map((item: any, idx: number) => {
                   const valorItem = clean(item.valor_total) - clean(item.valor_pago);
                   return (
-                    <div key={idx} className="flex justify-between text-xs text-slate-600 border-b border-slate-200/60 pb-2 last:border-0 last:pb-0">
-                      <span className="truncate pr-3 font-medium text-slate-700" title={item.descricao}>{item.descricao}</span>
-                      <span className="flex-shrink-0 font-bold">R$ {valorItem.toFixed(2)}</span>
+                    <div key={idx} className="flex min-w-0 justify-between gap-2 text-xs text-slate-600 border-b border-slate-200/60 pb-2 last:border-0 last:pb-0">
+                      <span className="min-w-0 flex-1 truncate whitespace-nowrap pr-2 font-medium text-slate-700" title={item.descricao}>{item.descricao}</span>
+                      <span className="shrink-0 whitespace-nowrap font-bold">R$ {valorItem.toFixed(2)}</span>
                     </div>
                   );
                 })}
