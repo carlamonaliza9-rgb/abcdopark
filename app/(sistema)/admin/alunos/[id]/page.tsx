@@ -432,6 +432,42 @@ export default function PerfilAlunoPage({ params }: { params: Promise<{ id: stri
 
     setIsProcessandoAcao(true);
     try {
+      // Localiza somente a matrícula do ciclo que corresponde à transferência atual.
+      // Os registros de transferência de anos anteriores permanecem intactos.
+      const { data: matriculasTransferidas, error: erroBuscaMatriculas } = await supabase
+        .from('matriculas')
+        .select('id, ano_letivo, data_confirmacao, data_saida, motivo_saida')
+        .eq('aluno_id', aluno.id)
+        .eq('situacao', 'transferida')
+        .order('ano_letivo', { ascending: false });
+
+      if (erroBuscaMatriculas) throw erroBuscaMatriculas;
+
+      const matriculaAtual = (matriculasTransferidas || []).find((matricula: any) => {
+        if (!aluno.data_transferencia) return true;
+        return String(matricula.data_saida || '').slice(0, 10) === String(aluno.data_transferencia).slice(0, 10);
+      }) || null;
+
+      let situacaoRestaurada: 'confirmada' | 'pendente' | null = null;
+
+      if (matriculaAtual) {
+        // A data de confirmação é preservada quando a matrícula foi confirmada antes da transferência.
+        situacaoRestaurada = matriculaAtual.data_confirmacao ? 'confirmada' : 'pendente';
+
+        const { error: erroRestaurarMatricula } = await supabase
+          .from('matriculas')
+          .update({
+            situacao: situacaoRestaurada,
+            data_saida: null,
+            motivo_saida: null,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', matriculaAtual.id)
+          .eq('situacao', 'transferida');
+
+        if (erroRestaurarMatricula) throw erroRestaurarMatricula;
+      }
+
       const { error } = await supabase
         .from('alunos')
         .update({
@@ -441,13 +477,35 @@ export default function PerfilAlunoPage({ params }: { params: Promise<{ id: stri
         })
         .eq('id', aluno.id);
 
-      if (error) throw error;
+      if (error) {
+        // Se a reativação do cadastro falhar, mantém a matrícula marcada como transferida.
+        if (matriculaAtual && situacaoRestaurada) {
+          const { error: erroReverterMatricula } = await supabase
+            .from('matriculas')
+            .update({
+              situacao: 'transferida',
+              data_saida: matriculaAtual.data_saida,
+              motivo_saida: matriculaAtual.motivo_saida,
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', matriculaAtual.id);
 
-      alert("🔄 Transferência desfeita! O aluno foi reintegrado à Base Ativa com sucesso.");
+          if (erroReverterMatricula) {
+            console.error('Não foi possível restaurar o registro de transferência após falha na reativação do aluno:', erroReverterMatricula);
+          }
+        }
+        throw error;
+      }
+
+      const mensagemMatricula = matriculaAtual
+        ? ` A matrícula de ${matriculaAtual.ano_letivo} foi reaberta como ${situacaoRestaurada}.`
+        : ' O cadastro foi reativado; não havia matrícula transferida correspondente a esta data para atualizar.';
+
+      alert("🔄 Transferência desfeita! O aluno foi reintegrado à Base Ativa com sucesso." + mensagemMatricula);
       await buscarAlunoBase();
       await buscarDadosAdicionais();
     } catch (err: any) {
-      alert("⚠️ Erro ao reverter transferência: " + err.message);
+      alert("⚠️ Erro ao reverter transferência: " + (err?.message || 'erro desconhecido'));
     } finally {
       setIsProcessandoAcao(false);
     }

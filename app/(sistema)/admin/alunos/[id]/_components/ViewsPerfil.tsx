@@ -823,6 +823,21 @@ export function BoletimAluno({ aluno, anoSelecionado, setAnoSelecionado, notas, 
     String(aluno?.turma || "").trim()
   );
 
+  // Zero nos campos de recuperação significa que não houve recuperação realizada.
+  // A nota 0, quando armazenada nesses campos, deve ser exibida como traço.
+  function formatarNotaRecuperacao(valor: any): string {
+    if (valor === null || valor === undefined || String(valor).trim() === "") {
+      return "-";
+    }
+
+    const valorNumerico = Number(String(valor).trim().replace(",", "."));
+    if (Number.isFinite(valorNumerico) && valorNumerico === 0) {
+      return "-";
+    }
+
+    return String(valor);
+  }
+
   function gerarPDFBoletim() {
     const doc = new jsPDF();
     const hoje = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
@@ -866,11 +881,12 @@ export function BoletimAluno({ aluno, anoSelecionado, setAnoSelecionado, notas, 
       body: notas.map((n: any) => {
         const linha = [
           n.disciplina.toUpperCase(),
-          n.bimestre1 ?? '-', n.bimestre2 ?? '-', n.recuperacao1 ?? '-',
-          n.bimestre3 ?? '-', n.bimestre4 ?? '-', n.recuperacao2 ?? '-'
+          n.bimestre1 ?? '-', n.bimestre2 ?? '-', formatarNotaRecuperacao(n.recuperacao1),
+          n.bimestre3 ?? '-', n.bimestre4 ?? '-', formatarNotaRecuperacao(n.recuperacao2)
         ];
 
-        if (!ehTurmaDeConceitos) linha.push(n.media || '0.0');
+        // Usa a mesma formula da tela para manter o PDF identico ao boletim exibido.
+        if (!ehTurmaDeConceitos) linha.push(obterMediaFinal(n));
         return linha;
       }),
       theme: 'grid',
@@ -936,10 +952,10 @@ export function BoletimAluno({ aluno, anoSelecionado, setAnoSelecionado, notas, 
                     <td key={b} className="p-2 text-center">
                       {ehTurmaDeConceitos ? (
                         <span className="inline-block min-w-[100px] max-w-[180px] px-2 py-2 rounded-lg border border-slate-200 bg-slate-50 font-bold text-sm text-slate-700 break-words">
-                          {n[b] || ""}
+                          {b.includes("recuperacao") ? formatarNotaRecuperacao(n[b]) : (n[b] || "")}
                         </span>
                       ) : (
-                        <input type="text" value={n[b] === null || n[b] === undefined ? "" : String(n[b])} readOnly disabled={true} className={`w-12 text-center p-2 rounded-lg border border-slate-200 outline-none font-bold text-sm ${b.includes('recuperacao') ? 'bg-rose-50 border-rose-100' : 'bg-slate-50'} ${parseFloat(String(n[b] ?? "").replace(",", ".")) < 7 ? 'text-rose-600' : 'text-slate-700'}`} />
+                        <input type="text" value={b.includes("recuperacao") ? formatarNotaRecuperacao(n[b]) : (n[b] === null || n[b] === undefined ? "" : String(n[b]))} readOnly disabled={true} className={`w-12 text-center p-2 rounded-lg border border-slate-200 outline-none font-bold text-sm ${b.includes('recuperacao') ? 'bg-rose-50 border-rose-100' : 'bg-slate-50'} ${parseFloat(String(b.includes("recuperacao") ? formatarNotaRecuperacao(n[b]) : (n[b] ?? "")).replace(",", ".")) < 7 ? 'text-rose-600' : 'text-slate-700'}`} />
                       )}
                     </td>
                   ))}

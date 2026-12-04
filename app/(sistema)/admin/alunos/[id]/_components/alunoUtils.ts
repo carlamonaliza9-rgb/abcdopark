@@ -37,10 +37,56 @@ export const abrirWhatsApp = (numero: any) => {
   window.open(`https://wa.me/55${apenasNumeros}`, '_blank');
 };
 
+/**
+ * Calcula a média anual substituindo, quando aplicável, a menor nota de cada
+ * par bimestral pela nota de recuperação correspondente.
+ *
+ * R1 pode substituir a menor entre B1 e B2, desde que R1 seja maior.
+ * R2 pode substituir a menor entre B3 e B4, desde que R2 seja maior.
+ * A média final é a soma das quatro notas consideradas dividida por 4.
+ *
+ * Notas bimestrais não preenchidas continuam contando como zero, mantendo
+ * o comportamento anterior. Nos campos de recuperação, zero ou vazio
+ * significa que não houve recuperação e, portanto, não substitui a nota.
+ */
 export const obterMediaFinal = (n: any) => {
-  const bimestres = [n.bimestre1, n.bimestre2, n.bimestre3, n.bimestre4].map((v: any) => parseFloat(v) || 0);
-  const soma = bimestres.reduce((acc: number, curr: number) => acc + curr, 0);
-  return (soma / 4).toFixed(1);
+  const numeroNota = (valor: any): number | null => {
+    if (valor === null || valor === undefined || String(valor).trim() === "") {
+      return null;
+    }
+
+    const convertido = Number(String(valor).trim().replace(",", "."));
+    return Number.isFinite(convertido) ? convertido : null;
+  };
+
+  const b1 = numeroNota(n?.bimestre1) ?? 0;
+  const b2 = numeroNota(n?.bimestre2) ?? 0;
+  const b3 = numeroNota(n?.bimestre3) ?? 0;
+  const b4 = numeroNota(n?.bimestre4) ?? 0;
+
+  const recuperacao1 = numeroNota(n?.recuperacao1);
+  const recuperacao2 = numeroNota(n?.recuperacao2);
+
+  // Mantém a maior nota original e só troca a menor quando a recuperação
+  // tiver sido realizada (nota maior que zero) e superar essa menor nota.
+  const menorB1B2 = Math.min(b1, b2);
+  const maiorB1B2 = Math.max(b1, b2);
+  const notaR1Considerada =
+    recuperacao1 !== null && recuperacao1 > 0 && recuperacao1 > menorB1B2
+      ? recuperacao1
+      : menorB1B2;
+
+  const menorB3B4 = Math.min(b3, b4);
+  const maiorB3B4 = Math.max(b3, b4);
+  const notaR2Considerada =
+    recuperacao2 !== null && recuperacao2 > 0 && recuperacao2 > menorB3B4
+      ? recuperacao2
+      : menorB3B4;
+
+  const somaNotasConsideradas =
+    maiorB1B2 + notaR1Considerada + maiorB3B4 + notaR2Considerada;
+
+  return (somaNotasConsideradas / 4).toFixed(1);
 };
 
 export const extrairFormaPagamento = (detalhes: any) => {
