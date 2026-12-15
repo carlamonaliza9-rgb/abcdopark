@@ -1,6 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
+import { calcularIdade, obterMediaFinal } from "../alunos/[id]/_components/alunoUtils";
 import { useRouter } from "next/navigation";
 import ReactCrop, { PixelCrop, centerCrop, makeAspectCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
@@ -9,11 +12,7 @@ import "react-image-crop/dist/ReactCrop.css";
 import { 
   Search, 
   Plus, 
-  Settings, 
-  Users, 
-  UserCheck, 
-  CalendarDays, 
-  BookOpen,
+  Settings,
   X,
   GraduationCap
 } from "lucide-react";
@@ -62,6 +61,24 @@ async function getCroppedImg(image: HTMLImageElement, crop: PixelCrop, fileName:
   });
 }
 
+
+function formatarNotaBoletimPDF(valor: any): string {
+  if (valor === null || valor === undefined) return "-";
+  const texto = String(valor).trim();
+  if (!texto) return "";
+  const numero = Number(texto.replace(",", "."));
+  return Number.isFinite(numero) && numero === 10 ? "10.0" : texto;
+}
+
+function formatarNotaRecuperacaoPDF(valor: any): string {
+  if (valor === null || valor === undefined || String(valor).trim() === "") return "-";
+  const numero = Number(String(valor).trim().replace(",", "."));
+  if (Number.isFinite(numero) && numero === 0) return "-";
+  return formatarNotaBoletimPDF(valor);
+}
+
+
+
 export default function TurmasAdminPage() {
   const router = useRouter();
   const [turmas, setTurmas] = useState<any[]>([]);
@@ -86,6 +103,8 @@ export default function TurmasAdminPage() {
   const [previewHorario, setPreviewHorario] = useState<string | null>(null);
   const [arrastandoHorario, setArrastandoHorario] = useState(false);
   const [salvandoHorario, setSalvandoHorario] = useState(false);
+  const [gerandoPDFBoletins, setGerandoPDFBoletins] = useState<string | null>(null);
+  const anoBoletimPDF = String(new Date().getFullYear());
 
   const [modalAgendaAberto, setModalAgendaAberto] = useState(false);
   const [turmaParaAgenda, setTurmaParaAgenda] = useState<any>(null);
@@ -325,6 +344,165 @@ export default function TurmasAdminPage() {
     }
   }
 
+  async function gerarPDFBoletinsTurma(evento: React.MouseEvent, turma: any) {
+    evento.stopPropagation();
+    if (gerandoPDFBoletins) return;
+
+    const alunosDaTurma = todosAlunos
+      .filter((aluno: any) => aluno.turma === turma.nome && aluno.status !== "transferido")
+      .sort((a: any, b: any) => String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR"));
+
+    if (alunosDaTurma.length === 0) {
+      alert(`Não há alunos ativos cadastrados na turma ${turma.nome}.`);
+      return;
+    }
+
+    setGerandoPDFBoletins(turma.nome);
+
+    try {
+      const idsAlunos = alunosDaTurma.map((aluno: any) => aluno.id);
+      const { data: notasData, error: erroNotas } = await supabase
+        .from("boletins")
+        .select("*")
+        .in("aluno_id", idsAlunos)
+        .eq("ano", anoBoletimPDF);
+
+      if (erroNotas) throw erroNotas;
+
+      const notasPorAluno = new Map<string, any[]>();
+      (notasData || []).forEach((nota: any) => {
+        const chave = String(nota.aluno_id);
+        const lista = notasPorAluno.get(chave) || [];
+        lista.push(nota);
+        notasPorAluno.set(chave, lista);
+      });
+
+      const logoUrl = "https://mnmakhazghgncqummksu.supabase.co/storage/v1/object/public/assets/logo.png";
+      const carimboEscolaUrl = "https://mnmakhazghgncqummksu.supabase.co/storage/v1/object/public/assets/Carimbo%20Escola.png";
+      const carimboSuellenUrl = "https://mnmakhazghgncqummksu.supabase.co/storage/v1/object/public/assets/Carimbo%20Suellen.png";
+      const hoje = new Date().toLocaleDateString("pt-BR", {
+        day: "2-digit",
+        month: "long",
+        year: "numeric"
+      });
+      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+
+      for (let indice = 0; indice < alunosDaTurma.length; indice++) {
+        const aluno = alunosDaTurma[indice];
+        const notas = (notasPorAluno.get(String(aluno.id)) || []).sort((a: any, b: any) =>
+          String(a.disciplina || "").localeCompare(String(b.disciplina || ""), "pt-BR")
+        );
+        const ehTurmaDeConceitos = ["Maternal", "Jardim I", "Jardim II"].includes(
+          String(aluno?.turma || turma.nome || "").trim()
+        );
+
+        if (indice > 0) doc.addPage("a4", "portrait");
+
+        // Cabeçalho, marca d'água e assinaturas seguem o boletim individual.
+        try {
+          doc.saveGraphicsState();
+          const gState = new (doc as any).GState({ opacity: 0.05 });
+          doc.setGState(gState);
+          doc.addImage(logoUrl, "PNG", 30, 80, 150, 150, undefined, "FAST");
+          doc.restoreGraphicsState();
+        } catch (e) {}
+
+        try { doc.addImage(logoUrl, "PNG", 20, 10, 35, 35); } catch (e) {}
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(14);
+        doc.text("ESCOLA ABC DO PARK", 60, 20);
+        doc.setFontSize(9);
+        doc.setFont("helvetica", "normal");
+        doc.text("CNPJ 05.067.797/0001-68", 60, 26);
+        doc.text("CONJ PARKLANDIA - QUADRA A CASA 02", 60, 31);
+        doc.text("TELEFONE (91) 3268-3484 / (91) 98622-7715", 60, 36);
+        doc.text("INEP - 15159213", 60, 41);
+        doc.line(20, 50, 190, 50);
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(16);
+        doc.text(`BOLETIM ESCOLAR OFICIAL - ${anoBoletimPDF}`, 105, 65, { align: "center" });
+
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "bold");
+        doc.text("DADOS DO ALUNO(A):", 20, 75);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Nome: ${String(aluno?.nome || "").toUpperCase()}`, 20, 82);
+        doc.text(`Turma: ${aluno?.turma || turma.nome}`, 20, 87);
+        doc.text(`Responsável: ${String(aluno?.responsavel || "NÃO INFORMADO").toUpperCase()}`, 20, 92);
+        doc.text(
+          `Nascimento: ${aluno?.data_nascimento ? new Date(aluno.data_nascimento).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "--"} (${calcularIdade(aluno?.data_nascimento)})`,
+          20,
+          97
+        );
+
+        const cabecalho = ehTurmaDeConceitos
+          ? ["DISCIPLINA", "1ºB", "2ºB", "R1", "3ºB", "4ºB", "R2"]
+          : ["DISCIPLINA", "1ºB", "2ºB", "R1", "3ºB", "4ºB", "R2", "MÉD"];
+        const corpo = notas.length > 0
+          ? notas.map((nota: any) => {
+              const linha: any[] = [
+                String(nota.disciplina || "").toUpperCase(),
+                formatarNotaBoletimPDF(nota.bimestre1),
+                formatarNotaBoletimPDF(nota.bimestre2),
+                formatarNotaRecuperacaoPDF(nota.recuperacao1),
+                formatarNotaBoletimPDF(nota.bimestre3),
+                formatarNotaBoletimPDF(nota.bimestre4),
+                formatarNotaRecuperacaoPDF(nota.recuperacao2)
+              ];
+              if (!ehTurmaDeConceitos) linha.push(obterMediaFinal(nota));
+              return linha;
+            })
+          : [["NENHUM REGISTRO ACADÊMICO ENCONTRADO", ...Array(cabecalho.length - 1).fill("-")]];
+
+        autoTable(doc, {
+          startY: 105,
+          head: [cabecalho],
+          body: corpo,
+          theme: "grid",
+          headStyles: { fillColor: [30, 58, 138], textColor: 255, fontStyle: "bold", halign: "center" },
+          styles: { fontSize: 8, halign: "center", cellPadding: 2 },
+          columnStyles: { 0: { halign: "left", fontStyle: "bold", cellWidth: 50 } },
+          didParseCell: (data: any) => {
+            if (!ehTurmaDeConceitos && data.section === "body" && data.column.index > 0) {
+              const valorNota = parseFloat(String(data.cell.raw ?? "").replace(",", "."));
+              if (!Number.isNaN(valorNota) && valorNota < 7) data.cell.styles.textColor = [220, 38, 38];
+            }
+          }
+        });
+
+        const finalY = ((doc as any).lastAutoTable?.finalY ?? 110) + 15;
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Belém, ${hoje}.`, 20, finalY);
+        try { doc.addImage(carimboEscolaUrl, "PNG", 120, finalY - 15, 75, 75); } catch (e) {}
+        doc.setFont("helvetica", "bold");
+        doc.text("Atenciosamente,", 20, finalY + 25);
+        try { doc.addImage(carimboSuellenUrl, "PNG", 83, finalY + 27, 45, 28); } catch (e) {}
+        doc.text("_________________________________", 105, finalY + 55, { align: "center" });
+        doc.setFontSize(9);
+        doc.text("Suellen C. S. Figueiredo", 105, finalY + 61, { align: "center" });
+        doc.setFontSize(8);
+        doc.text("DIRETORA / REG. 6235", 105, finalY + 67, { align: "center" });
+      }
+
+      const nomeArquivoTurma = String(turma.nome || "Turma")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "");
+
+      doc.save(`Boletins_${nomeArquivoTurma}_${anoBoletimPDF}.pdf`);
+      alert(`PDF gerado com ${alunosDaTurma.length} boletim(ns) da turma ${turma.nome}.`);
+    } catch (error: any) {
+      console.error("Erro ao gerar boletins da turma:", error);
+      alert(`Não foi possível gerar os boletins da turma ${turma.nome}: ${error?.message || "Erro desconhecido."}`);
+    } finally {
+      setGerandoPDFBoletins(null);
+    }
+  }
+
   async function salvarHorarioImagem() {
     if (!arquivoHorario && !previewHorario) return alert("Selecione uma imagem.");
     setSalvandoHorario(true);
@@ -379,67 +557,6 @@ export default function TurmasAdminPage() {
         </div>
       </div>
 
-      {/* ============================================== */}
-      {/* BARRA DE STATUS (Ajustada: Fontes menores, ícone Alunos e Responsividade) */}
-      {/* ============================================== */}
-      <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-4 md:p-6 shadow-sm border border-slate-100 grid grid-cols-2 md:grid-cols-3 lg:flex lg:flex-row lg:items-center lg:justify-between gap-4 lg:gap-0 mb-8 lg:divide-x divide-slate-100">
-        
-        {/* 1 - Turmas */}
-        <div className="flex items-center gap-3 lg:px-6 flex-1">
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl bg-blue-50 text-blue-500 flex items-center justify-center shrink-0">
-             <Users size={20} strokeWidth={2.5} className="md:w-6 md:h-6" />
-          </div>
-          <div className="flex flex-col">
-            <p className="text-xl md:text-2xl font-black text-slate-800 leading-none">{turmas.length}</p>
-            <p className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-slate-400 mt-1 whitespace-nowrap">Turmas Ativas</p>
-          </div>
-        </div>
-        
-        {/* 2 - Alunos (Agora com ícone de Capelo!) */}
-        <div className="flex items-center gap-3 lg:px-6 flex-1">
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl bg-indigo-50 text-indigo-500 flex items-center justify-center shrink-0">
-             <GraduationCap size={20} strokeWidth={2.5} className="md:w-6 md:h-6" />
-          </div>
-          <div className="flex flex-col">
-            <p className="text-xl md:text-2xl font-black text-slate-800 leading-none">{todosAlunos.length}</p>
-            <p className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-slate-400 mt-1 whitespace-nowrap">Alunos Matriculados</p>
-          </div>
-        </div>
-        
-        {/* 3 - Professores */}
-        <div className="flex items-center gap-3 lg:px-6 flex-1">
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl bg-emerald-50 text-emerald-500 flex items-center justify-center shrink-0">
-             <UserCheck size={20} strokeWidth={2.5} className="md:w-6 md:h-6" />
-          </div>
-          <div className="flex flex-col">
-            <p className="text-xl md:text-2xl font-black text-slate-800 leading-none">{listaProfessores.filter(p=>p.cargo==='Professor').length}</p>
-            <p className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-slate-400 mt-1 whitespace-nowrap">Professores</p>
-          </div>
-        </div>
-
-        {/* 4 - Disciplinas */}
-        <div className="flex items-center gap-3 lg:px-6 flex-1">
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl bg-purple-50 text-purple-500 flex items-center justify-center shrink-0">
-             <CalendarDays size={20} strokeWidth={2.5} className="md:w-6 md:h-6" />
-          </div>
-          <div className="flex flex-col">
-            <p className="text-xl md:text-2xl font-black text-slate-800 leading-none">15</p>
-            <p className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-slate-400 mt-1 whitespace-nowrap">Disciplinas</p>
-          </div>
-        </div>
-
-        {/* 5 - Aulas */}
-        <div className="flex items-center gap-3 lg:px-6 flex-1">
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl bg-orange-50 text-orange-500 flex items-center justify-center shrink-0">
-             <BookOpen size={20} strokeWidth={2.5} className="md:w-6 md:h-6" />
-          </div>
-          <div className="flex flex-col">
-            <p className="text-xl md:text-2xl font-black text-slate-800 leading-none">128</p>
-            <p className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-slate-400 mt-1 whitespace-nowrap">Aulas Semanais</p>
-          </div>
-        </div>
-      </div>
-
       {/* EDITOR DE CORES */}
       {editandoCores && (
         <div className="mb-8 p-6 bg-white rounded-[2rem] border border-slate-200 shadow-xl animate-in slide-in-from-top-4">
@@ -464,7 +581,7 @@ export default function TurmasAdminPage() {
       )}
 
       {/* GRID DE CARTÕES */}
-       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6 md:gap-8">
+       <div className="mx-auto grid w-full max-w-[1500px] grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-6 lg:gap-7 2xl:gap-8">
         {turmas.map((turma) => (
           <TurmaCard
             key={turma.nome}
@@ -480,6 +597,9 @@ export default function TurmasAdminPage() {
             onAbrirAvancosDificuldades={abrirAvancosDificuldades}
             onAbrirUploadHorario={(e: any, t: any) => { e.stopPropagation(); setTurmaParaHorario(t); setArquivoHorario(null); setPreviewHorario(t.horario_url || null); setModalHorarioAberto(true); }}
             onAbrirAgenda={(e: any, t: any) => { e.stopPropagation(); setTurmaParaAgenda(t); setModoAgenda('consultar'); setModalAgendaAberto(true); }}
+            onGerarBoletins={gerarPDFBoletinsTurma}
+            gerandoPDF={gerandoPDFBoletins === turma.nome}
+            bloqueadoPDF={Boolean(gerandoPDFBoletins) && gerandoPDFBoletins !== turma.nome}
           />
         ))}
       </div>
