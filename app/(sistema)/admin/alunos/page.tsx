@@ -21,6 +21,7 @@ export default function AlunosAdminPage() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [cargo, setCargo] = useState<string | null>(null); 
   const [busca, setBusca] = useState("");
+  const [modalListaAlunos, setModalListaAlunos] = useState(false);
   
   // --- CONTROLE DE ABAS DE STATUS ---
   const [abaAtiva, setAbaAtiva] = useState<'ativos' | 'transferidos'>('ativos');
@@ -160,6 +161,136 @@ export default function AlunosAdminPage() {
   async function buscarAlunos() {
     const { data } = await supabase.from('alunos').select('*').order('nome', { ascending: true });
     if (data) setAlunos(data);
+  }
+
+  // Lista de alunos da Base Ativa: exclui transferidos, seguindo o filtro já usado nesta página.
+  const ordemTurmasLista = ["Maternal", "Jardim I", "Jardim II", "1º Ano", "2º Ano", "3º Ano", "4º Ano", "5º Ano"];
+
+  function obterAlunosParaLista() {
+    return alunos
+      .filter((aluno) => aluno.status !== "transferido" && String(aluno.nome || "").trim() !== "")
+      .map((aluno) => ({ nome: String(aluno.nome).trim(), turma: String(aluno.turma || "").trim() }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
+  }
+
+  function organizarListaPorTurma() {
+    const lista = obterAlunosParaLista();
+    const turmas = ordemTurmasLista.filter((nomeTurma) => lista.some((aluno) => aluno.turma === nomeTurma));
+    const outras = [...new Set(lista.map((aluno) => aluno.turma).filter((t) => t && !ordemTurmasLista.includes(t)))]
+      .sort((a, b) => a.localeCompare(b, "pt-BR", { sensitivity: "base" }));
+
+    return [...turmas, ...outras].map((nomeTurma) => ({
+      turma: nomeTurma,
+      alunos: lista.filter((aluno) => aluno.turma === nomeTurma)
+    }));
+  }
+
+  function gerarPDFListaAlunos(tipo: "geral" | "turma") {
+    const doc = new jsPDF();
+    const lista = obterAlunosParaLista();
+    let y = 20;
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(13);
+    doc.text("ABC DO PARK", 18, y);
+    y += 10;
+
+    const estiloTabela = {
+      theme: "grid" as const,
+      styles: {
+        font: "helvetica",
+        fontSize: 10,
+        cellPadding: 3,
+        lineColor: [190, 200, 210] as [number, number, number],
+        lineWidth: 0.2,
+        textColor: [35, 45, 55] as [number, number, number]
+      },
+      columnStyles: {
+        0: { cellWidth: "auto" as const, minCellHeight: 9 }
+      },
+      margin: { left: 18, right: 18 }
+    };
+
+    if (tipo === "geral") {
+      autoTable(doc, {
+        ...estiloTabela,
+        startY: y,
+        body: lista.map((aluno) => [aluno.nome])
+      });
+    } else {
+      organizarListaPorTurma().forEach((grupo) => {
+        const finalY = (doc as any).lastAutoTable?.finalY;
+        if (finalY) y = finalY + 9;
+        if (y > 265) {
+          doc.addPage();
+          y = 20;
+        }
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(11);
+        doc.text(grupo.turma, 18, y);
+        y += 3;
+
+        autoTable(doc, {
+          ...estiloTabela,
+          startY: y,
+          body: grupo.alunos.map((aluno) => [aluno.nome]),
+          margin: { left: 18, right: 18 }
+        });
+        y = (doc as any).lastAutoTable.finalY + 8;
+      });
+    }
+
+    if (lista.length === 0) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.text("Nenhum aluno matriculado encontrado.", 18, y);
+    }
+
+    doc.save(tipo === "geral" ? "Lista_Geral_de_Alunos.pdf" : "Lista_de_Alunos_por_Turma.pdf");
+    setModalListaAlunos(false);
+  }
+
+  function baixarWordListaAlunos(tipo: "geral" | "turma") {
+    const escapar = (valor: string) => valor.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const lista = obterAlunosParaLista();
+
+    const tabela = (nomes: string[]) => `
+      <table>
+        <tbody>
+          ${nomes.map((nome) => `<tr><td>${escapar(nome)}</td></tr>`).join("")}
+        </tbody>
+      </table>`;
+
+    const conteudo = tipo === "geral"
+      ? tabela(lista.map((aluno) => aluno.nome))
+      : organizarListaPorTurma().map((grupo) =>
+          `<h2>${escapar(grupo.turma)}</h2>${tabela(grupo.alunos.map((aluno) => aluno.nome))}`
+        ).join("");
+
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+      @page { margin: 2cm; }
+      body { font-family: Arial, sans-serif; font-size: 11pt; color: #111; }
+      h1 { font-size: 16pt; text-align: center; margin-bottom: 18pt; }
+      h2 { font-size: 12pt; margin-top: 16pt; margin-bottom: 6pt; }
+      table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+      td { border: 1px solid #aeb8c2; padding: 6pt 8pt; height: 18pt; vertical-align: middle; }
+      tr { page-break-inside: avoid; }
+      </style></head><body><h1>ABC DO PARK</h1>
+      ${conteudo || "<p>Nenhum aluno matriculado encontrado.</p>"}
+      </body></html>`;
+
+    const blob = new Blob(["\ufeff", html], { type: "application/msword;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = tipo === "geral" ? "Lista_Geral_de_Alunos.doc" : "Lista_de_Alunos_por_Turma.doc";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setModalListaAlunos(false);
   }
 
   // LÓGICA DE PESQUISA E FILTRO POR ABAS
@@ -634,6 +765,16 @@ export default function AlunosAdminPage() {
             </button>
           </div>
 
+          {abaAtiva === 'ativos' && (
+            <button
+              type="button"
+              onClick={() => setModalListaAlunos(true)}
+              className="w-full md:w-auto px-5 py-3 bg-emerald-50 text-emerald-700 rounded-xl md:rounded-2xl font-black uppercase tracking-widest text-[10px] md:text-[11px] flex items-center justify-center gap-2 border-b-4 border-emerald-200 hover:bg-emerald-100 transition-all active:scale-95 shadow-sm"
+            >
+              📄 <span>Listas de Alunos</span>
+            </button>
+          )}
+
           {!ehVisitante && abaAtiva === 'ativos' && (
             <button 
               onClick={() => router.push('/admin/frequencia')}
@@ -643,6 +784,39 @@ export default function AlunosAdminPage() {
             </button>
           )}
         </div>
+
+        {modalListaAlunos && (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-xl rounded-3xl bg-white p-6 shadow-2xl">
+              <div className="mb-5 flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-black text-slate-800">Gerar lista de alunos</h2>
+                  <p className="mt-1 text-sm text-slate-500">Escolha a organização e o formato do arquivo.</p>
+                </div>
+                <button type="button" onClick={() => setModalListaAlunos(false)} className="rounded-xl px-3 py-2 text-slate-400 hover:bg-slate-100" aria-label="Fechar">✕</button>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <section className="rounded-2xl border border-blue-100 bg-blue-50/60 p-4">
+                  <h3 className="font-black text-blue-900">Lista geral</h3>
+                  <p className="mb-4 mt-1 text-xs text-blue-700">Todos os nomes em ordem alfabética.</p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => gerarPDFListaAlunos("geral")} className="flex-1 rounded-xl bg-blue-600 px-3 py-2.5 text-xs font-black text-white hover:bg-blue-700">PDF</button>
+                    <button type="button" onClick={() => baixarWordListaAlunos("geral")} className="flex-1 rounded-xl border border-blue-200 bg-white px-3 py-2.5 text-xs font-black text-blue-700 hover:bg-blue-100">Word</button>
+                  </div>
+                </section>
+                <section className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
+                  <h3 className="font-black text-emerald-900">Lista por turma</h3>
+                  <p className="mb-4 mt-1 text-xs text-emerald-700">Turmas na sequência escolar e nomes em ordem alfabética.</p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => gerarPDFListaAlunos("turma")} className="flex-1 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-black text-white hover:bg-emerald-700">PDF</button>
+                    <button type="button" onClick={() => baixarWordListaAlunos("turma")} className="flex-1 rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-xs font-black text-emerald-700 hover:bg-emerald-100">Word</button>
+                  </div>
+                </section>
+              </div>
+              <p className="mt-4 text-[11px] text-slate-400">A lista considera a Base Ativa e não inclui alunos transferidos.</p>
+            </div>
+          </div>
+        )}
 
         {alunosFiltrados.length === 0 ? (
           <div className="text-center py-20 text-slate-400 font-bold uppercase tracking-widest text-sm">
