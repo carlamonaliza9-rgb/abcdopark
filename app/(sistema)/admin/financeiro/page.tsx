@@ -255,6 +255,19 @@ export default function FinanceiroAdminPage() {
 
     const { data: listaAlunos } = await supabase.from('alunos').select('*');
     const alunosSeguros = listaAlunos || [];
+
+    // No painel mensal, só projetamos mensalidades para alunos com matrícula
+    // confirmada no ano selecionado. Cobranças reais permanecem no histórico.
+    const { data: matriculasAnoDB, error: erroMatriculasAno } = await supabase
+      .from('matriculas')
+      .select('aluno_id')
+      .eq('ano_letivo', Number(ano))
+      .eq('situacao', 'confirmada');
+    if (erroMatriculasAno) throw erroMatriculasAno;
+
+    const idsAlunosMatriculadosNoAno = new Set(
+      (matriculasAnoDB || []).map((matricula: any) => String(matricula.aluno_id))
+    );
     
     const { data: pgtosMesDB } = await supabase.from('historico_pagamentos').select('*').gte('data_pagamento', dataInicio).lte('data_pagamento', dataFim);
     const { data: pgtosPendentesDB } = await supabase.from('historico_pagamentos').select('*').in('status', ['pendente', 'parcial', 'atrasado']);
@@ -424,6 +437,9 @@ export default function FinanceiroAdminPage() {
     const idsPagosNestaReferencia = (pgtosReferencia || []).map((p: any) => p.aluno_id);
 
     const ordenados = alunosSeguros.map((aluno: any) => {
+      if (!idsAlunosMatriculadosNoAno.has(String(aluno.id))) {
+        return { ...aluno, status: 'sem_matricula' };
+      }
       if (idsPagosNestaReferencia.includes(aluno.id)) return { ...aluno, status: 'pago' };
 
       const temAcordoDesteMes = pgtosPendentes.some((p: any) => {
@@ -503,7 +519,9 @@ export default function FinanceiroAdminPage() {
     });
 
     // 2. Cálculo de Mensalidades a Receber no Mês (vencidas e ainda não vencidas)
-    alunosSeguros.forEach((aluno) => {
+    alunosSeguros
+      .filter((aluno: any) => idsAlunosMatriculadosNoAno.has(String(aluno.id)))
+      .forEach((aluno) => {
       const valorAluno = parseFloat(aluno.valor) > 0 ? parseFloat(aluno.valor) : mensalidadeBaseVigente;
       const vencimento = parseInt(aluno.vencimento) || 1;
       

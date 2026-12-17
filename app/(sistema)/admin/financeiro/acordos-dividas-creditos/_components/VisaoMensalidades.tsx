@@ -116,15 +116,29 @@ export function VisaoMensalidades({ userEmail }: { userEmail: string | null }) {
       // A transferência é temporal:
       // o aluno continua visível nos meses em que ainda estava ativo.
       // Só deixa de aparecer quando o mês consultado já está fora do período de atividade.
-      const { data: listaAlunos } = await supabase
+      const { data: listaAlunos, error: erroAlunos } = await supabase
         .from('alunos')
         .select('*');
+      if (erroAlunos) throw erroAlunos;
+
+      // A geração automática de mensalidades fica restrita a alunos com
+      // matrícula confirmada no ano letivo selecionado.
+      const { data: matriculasAno, error: erroMatriculasAno } = await supabase
+        .from('matriculas')
+        .select('aluno_id')
+        .eq('ano_letivo', Number(ano))
+        .eq('situacao', 'confirmada');
+      if (erroMatriculasAno) throw erroMatriculasAno;
+      const alunosMatriculadosNoAno = new Set(
+        (matriculasAno || []).map((m: any) => String(m.aluno_id))
+      );
       
-      const { data: pgtosAnoDB } = await supabase.from('historico_pagamentos')
+      const { data: pgtosAnoDB, error: erroPagamentos } = await supabase.from('historico_pagamentos')
         .select('*')
         .in('tipo', ['mensalidade', 'acordo'])
         .neq('status', 'cancelado')
         .neq('status', 'estornado');
+      if (erroPagamentos) throw erroPagamentos;
       
       let historicoCompleto = pgtosAnoDB || [];
 
@@ -141,6 +155,10 @@ export function VisaoMensalidades({ userEmail }: { userEmail: string | null }) {
       const apenasMensalidades = historicoCompleto.filter(p => p.tipo === 'mensalidade');
 
       listaAlunos?.forEach(aluno => {
+          // Não presumir mensalidades para quem não possui matrícula confirmada
+          // no ano consultado. Cobranças reais já existentes continuam visíveis.
+          if (!alunosMatriculadosNoAno.has(String(aluno.id))) return;
+
           mesesAno.forEach((nomeMes, indexMes) => {
               const descMes = nomeMes.toLowerCase();
               const chaveGlobal = `${aluno.id}_${descMes}_${ano}`;

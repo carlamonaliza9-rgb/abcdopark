@@ -459,42 +459,41 @@ export function AreaDeVendasComAbas({ alunoSelecionado, dividasAluno, carrinho, 
                     <span className="block text-sm font-bold text-slate-800">{div.descricao}</span>
 <span className="text-xs text-slate-500 mt-1 flex items-center gap-1">
   Vencimento: {(() => {
-    // 1. Pega o dia de vencimento exato da ficha do aluno (se não houver na ficha, usa '10' como segurança)
-    const diaVencimento = alunoSelecionado?.vencimento ? String(alunoSelecionado.vencimento).padStart(2, '0') : '10';
+    const diaVencimento = alunoSelecionado?.vencimento
+      ? String(alunoSelecionado.vencimento).padStart(2, '0')
+      : '10';
 
-    // 2. Tenta usar a data exata do banco primeiro, mas só se for um ano válido (> 1970)
-    if (div.data_pagamento) {
-      const d = new Date(div.data_pagamento);
-      if (!isNaN(d.getTime()) && d.getFullYear() > 1970) {
-         return d.toLocaleDateString('pt-BR', {timeZone: 'UTC'});
+    // A data de vencimento é a fonte principal. data_pagamento é a data da baixa.
+    const dataCandidata = div.data_vencimento || div.vencimento;
+    if (dataCandidata) {
+      const texto = String(dataCandidata).trim();
+      let dataValida: Date | null = null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
+        const [ano, mes, dia] = texto.split('-').map(Number);
+        const tentativa = new Date(ano, mes - 1, dia, 12, 0, 0);
+        if (tentativa.getFullYear() === ano && tentativa.getMonth() === mes - 1 && tentativa.getDate() === dia) dataValida = tentativa;
+      } else {
+        const tentativa = new Date(texto);
+        if (!Number.isNaN(tentativa.getTime()) && tentativa.getFullYear() > 1970) dataValida = tentativa;
+      }
+      if (dataValida && dataValida.getFullYear() > 1970) {
+        return dataValida.toLocaleDateString('pt-BR');
       }
     }
-    
-    // 3. Se deu erro de 1970, extrai o mês e ano diretamente do nome (Ex: "Mensalidade Escolar - Abril/2026")
-    if (div.descricao) {
-       const match = div.descricao.match(/(?:- |de )([A-Za-zçÇ]+)\/(\d{4})/i);
-       if (match) {
-           const mesNome = match[1].toLowerCase();
-           const ano = match[2];
-           const mesMap: any = { "janeiro": 1, "fevereiro": 2, "março": 3, "abril": 4, "maio": 5, "junho": 6, "julho": 7, "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12 };
-           const mesNum = mesMap[mesNome];
-           
-           if (mesNum) {
-               return `${diaVencimento}/${String(mesNum).padStart(2, '0')}/${ano}`;
-           }
-       }
-    }
 
-    // 4. Última tentativa de segurança
-    const ano = div.ano_referencia || new Date().getFullYear();
-    const mesMap: any = { "janeiro": 1, "fevereiro": 2, "março": 3, "abril": 4, "maio": 5, "junho": 6, "julho": 7, "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12 };
-    const mes = div.mes_referencia ? mesMap[div.mes_referencia.toLowerCase()] : (div.competencia ? div.competencia.split('-')[1] : null);
-    
-    if (ano && mes) {
-       return `${diaVencimento}/${String(mes).padStart(2, '0')}/${ano}`;
+    // Para mensalidades sem data cadastrada, recupera mês/ano da competência ou descrição.
+    const mesMap: any = { janeiro: 1, fevereiro: 2, março: 3, abril: 4, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12 };
+    if (div.descricao) {
+      const match = div.descricao.match(/(?:- |de )([A-Za-zçÇ]+)\/(\d{4})/i);
+      if (match && mesMap[match[1].toLowerCase()]) {
+        return `${diaVencimento}/${String(mesMap[match[1].toLowerCase()]).padStart(2, '0')}/${match[2]}`;
+      }
     }
-    
-    return "Data não definida";
+    const ano = div.ano_referencia || div.ano_letivo || (div.competencia ? div.competencia.split('-')[0] : null);
+    const mes = div.mes_referencia ? mesMap[String(div.mes_referencia).toLowerCase()] : (div.competencia ? Number(div.competencia.split('-')[1]) : null);
+    if (ano && mes >= 1 && mes <= 12) return `${diaVencimento}/${String(mes).padStart(2, '0')}/${ano}`;
+
+    return 'Data não definida';
   })()}
 </span>                  </div>
                   <div className="flex items-center gap-4">

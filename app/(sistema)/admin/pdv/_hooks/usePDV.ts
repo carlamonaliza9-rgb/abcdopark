@@ -243,7 +243,7 @@ export function usePDV() {
 
           const tipo = pend.tipo?.toLowerCase() || '';
           if (tipo === 'mensalidade' || tipo === 'acordo') {
-              const dataVencStr = pend.data_pagamento || pend.data_vencimento || pend.vencimento;
+              const dataVencStr = pend.data_vencimento || pend.vencimento;
               if (dataVencStr) {
                 const dataVenc = new Date(`${dataVencStr}T12:00:00`);
                 dataVenc.setHours(0,0,0,0);
@@ -283,7 +283,21 @@ export function usePDV() {
         const diaVencimentoAluno = parseInt(alunoSelecionado.vencimento) || 5; 
         const valorMensalidadeBase = parseFloat(alunoSelecionado.valor) || 0;
 
-        if (valorMensalidadeBase > 0) {
+        // O PDV só pode projetar mensalidades automáticas quando existe matrícula
+        // confirmada para o ano corrente. Cobranças reais do histórico continuam
+        // sendo exibidas normalmente, independentemente desta verificação.
+        const { data: matriculaAnoAtual, error: erroMatriculaAnoAtual } = await supabase
+          .from('matriculas')
+          .select('id')
+          .eq('aluno_id', alunoSelecionado.id)
+          .eq('ano_letivo', Number(anoAtual))
+          .eq('situacao', 'confirmada')
+          .limit(1);
+
+        const possuiMatriculaConfirmadaAnoAtual =
+          !erroMatriculaAnoAtual && (matriculaAnoAtual || []).length > 0;
+
+        if (possuiMatriculaConfirmadaAnoAtual && valorMensalidadeBase > 0) {
           for (let i = 0; i < 12; i++) {
               const nomeMes = mesesAno[i];
               
@@ -415,7 +429,25 @@ export function usePDV() {
             return true;
           });
           
-          setDividasAluno(pendenciasFiltradas.sort((a, b) => new Date(a.data_pagamento).getTime() - new Date(b.data_pagamento).getTime()));
+          setDividasAluno(pendenciasFiltradas.sort((a, b) => {
+            const obterOrdemVencimento = (item: any) => {
+              const valor = item?.data_vencimento || item?.vencimento;
+              if (!valor) return Number.MAX_SAFE_INTEGER;
+              const texto = String(valor).trim();
+              let data: Date;
+              if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
+                const [ano, mes, dia] = texto.split('-').map(Number);
+                data = new Date(ano, mes - 1, dia, 12, 0, 0);
+                if (data.getFullYear() !== ano || data.getMonth() !== mes - 1 || data.getDate() !== dia) return Number.MAX_SAFE_INTEGER;
+              } else {
+                data = new Date(texto);
+              }
+              return Number.isNaN(data.getTime()) || data.getFullYear() <= 1970
+                ? Number.MAX_SAFE_INTEGER
+                : data.getTime();
+            };
+            return obterOrdemVencimento(a) - obterOrdemVencimento(b);
+          }));
         } else {
           setDividasAluno([]);
         }

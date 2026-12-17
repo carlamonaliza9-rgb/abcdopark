@@ -49,6 +49,55 @@ function normalizarTextoDivida(valor: any) {
     .trim();
 }
 
+
+ // Calcula a data correta a exibir para cada tipo de cobrança na ficha.
+function obterDataVencimentoExibicao(pendencia: any, aluno: any): string {
+  const tipo = normalizarTextoDivida(pendencia?.tipo);
+  const descricaoOriginal = String(pendencia?.descricao || "");
+  const descricao = normalizarTextoDivida(descricaoOriginal);
+  const ehMatricula = tipo.includes("matricula") || descricao.includes("taxa de matricula");
+  const ehPapelaria = descricao.includes("papelaria") || tipo.includes("papelaria");
+  const ehLivro = descricao.includes("livro") || tipo.includes("livro");
+
+  let data: string | null = null;
+
+  if (ehMatricula || ehPapelaria) {
+    // created_at é a data original de criação do cadastro do aluno.
+    data = aluno?.created_at || aluno?.data_cadastro || aluno?.createdAt || null;
+  } else if (ehLivro) {
+    const dia = Number(aluno?.vencimento);
+    const anoDescricao = descricaoOriginal.match(/\\b(20\\d{2})\\b/);
+    const ano = Number(pendencia?.ano_letivo || anoDescricao?.[1] || String(pendencia?.data_vencimento || "").slice(0, 4));
+
+    if (Number.isInteger(dia) && dia >= 1 && dia <= 31 && Number.isInteger(ano) && ano >= 1900) {
+      data = `${ano}-01-${String(dia).padStart(2, "0")}`;
+    }
+  } else {
+    data = pendencia?.data_vencimento || null;
+  }
+
+  if (!data) return "--";
+  const partes = String(data).split("T")[0].split("-");
+  if (partes.length !== 3 || partes.some((parte: string) => !/^\d+$/.test(parte))) return "--";
+
+  const [ano, mes, dia] = partes;
+  const anoNum = Number(ano);
+  const mesNum = Number(mes);
+  const diaNum = Number(dia);
+  const dataValida = new Date(Date.UTC(anoNum, mesNum - 1, diaNum));
+
+  if (
+    anoNum < 1900 ||
+    mesNum < 1 || mesNum > 12 ||
+    diaNum < 1 || diaNum > 31 ||
+    dataValida.getUTCFullYear() !== anoNum ||
+    dataValida.getUTCMonth() !== mesNum - 1 ||
+    dataValida.getUTCDate() !== diaNum
+  ) return "--";
+
+  return `${dia.padStart(2, "0")}/${mes.padStart(2, "0")}/${ano}`;
+}
+
 function ehParcelaDeAcordo(pendencia: any) {
   const tipo = normalizarTextoDivida(pendencia?.tipo);
   const descricao = normalizarTextoDivida(pendencia?.descricao);
@@ -688,7 +737,9 @@ export function DividasAluno({ aluno, totalPendenteGeral, listaPendenciasGerais,
                 <div>
                   <span className="text-base font-bold text-slate-800">{pend.descricao}</span>
                   <div className="flex items-center gap-3 mt-1.5">
-                    <span className="text-xs font-semibold text-slate-500">Vencimento/Base: {new Date(pend.data_pagamento).toLocaleDateString('pt-BR', {timeZone: 'UTC'})}</span>
+                    <span className="text-xs font-semibold text-slate-500">
+                      Vencimento: {obterDataVencimentoExibicao(pend, aluno)}
+                    </span>
                     <span className={`text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider ${pend.atraso_automatico ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>
                       {pend.atraso_automatico ? 'NÃO PAGO (ATRASO)' : pend.status}
                     </span>

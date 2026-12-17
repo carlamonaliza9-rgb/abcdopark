@@ -177,6 +177,19 @@ export default function PerfilAlunoPage({ params }: { params: Promise<{ id: stri
       const dataAtual = new Date();
       const mesAtualNum = dataAtual.getMonth(); 
       const anoAtual = dataAtual.getFullYear().toString();
+
+      // Só calcular mensalidades presumidas quando houver matrícula confirmada
+      // para o ano corrente. A ausência de lançamentos não cria dívida para
+      // alunos matriculados apenas em outro ano letivo.
+      const { data: matriculaAnoAtual, error: erroMatriculaAnoAtual } = await supabase
+        .from('matriculas')
+        .select('id')
+        .eq('aluno_id', aluno.id)
+        .eq('ano_letivo', Number(anoAtual))
+        .eq('situacao', 'confirmada')
+        .limit(1);
+
+      const possuiMatriculaConfirmadaAnoAtual = !erroMatriculaAnoAtual && (matriculaAnoAtual || []).length > 0;
       
       historicoCompleto.forEach(h => {
         if (h.status === 'pago' && (h.tipo?.toLowerCase() === 'mensalidade' || h.tipo?.toLowerCase() === 'acordo')) {
@@ -265,7 +278,7 @@ export default function PerfilAlunoPage({ params }: { params: Promise<{ id: stri
       const valorMensalidadeBase = clean(aluno.valor);
       const alunoTemValorCadastrado = aluno.valor !== null && aluno.valor !== undefined && aluno.valor !== "";
 
-      if (alunoTemValorCadastrado && !isNaN(diaVencimentoAluno) && aluno?.status !== 'transferido') {
+      if (possuiMatriculaConfirmadaAnoAtual && alunoTemValorCadastrado && !isNaN(diaVencimentoAluno) && aluno?.status !== 'transferido') {
         for (let i = 0; i <= mesAtualNum; i++) {
           const isVencido = (i < mesAtualNum) || (i === mesAtualNum && dataAtual.getDate() > diaVencimentoAluno);
           if (!isVencido) continue; 
@@ -1103,7 +1116,7 @@ export default function PerfilAlunoPage({ params }: { params: Promise<{ id: stri
 
         {/* ROTEMENTO PRINCIPAL DO CONTEÚDO */}
         {verDividasGlobais ? (
-          <DividasAluno totalPendenteGeral={totalPendenteGeral} listaPendenciasGerais={listaPendenciasGerais} setVerDividasGlobais={setVerDividasGlobais} ehVisitante={ehVisitante} onAbrirPDV={setModalPDVAberto} idRenegociacao={idRenegociacao} setIdRenegociacao={setIdRenegociacao} formRenegociacao={formRenegociacao} setFormRenegociacao={setFormRenegociacao} confirmarRenegociacao={confirmarRenegociacao} isProcessandoAcao={isProcessandoAcao} />
+          <DividasAluno aluno={aluno} totalPendenteGeral={totalPendenteGeral} listaPendenciasGerais={listaPendenciasGerais} setVerDividasGlobais={setVerDividasGlobais} ehVisitante={ehVisitante} onAbrirPDV={setModalPDVAberto} idRenegociacao={idRenegociacao} setIdRenegociacao={setIdRenegociacao} formRenegociacao={formRenegociacao} setFormRenegociacao={setFormRenegociacao} confirmarRenegociacao={confirmarRenegociacao} isProcessandoAcao={isProcessandoAcao} />
         ) : verCreditoGlobal ? (
           <CreditoAluno historicoLocal={historicoLocal} saldoCreditoVisivel={saldoCreditoVisivel} setVerCreditoGlobal={setVerCreditoGlobal} editandoCredito={editandoCredito} setEditandoCredito={setEditandoCredito} novoValorCredito={novoValorCredito} setNovoValorCredito={setNovoValorCredito} handleSalvarCredito={handleSalvarCredito} handleZerarCredito={handleZerarCredito} isProcessandoAcao={isProcessandoAcao} ehVisitante={ehVisitante} processarAcaoPagamento={processarAcaoPagamento} userEmail={userEmail} />
         ) : verBoletim ? (

@@ -22,6 +22,19 @@ export default function AlunosAdminPage() {
   const [cargo, setCargo] = useState<string | null>(null); 
   const [busca, setBusca] = useState("");
   const [modalListaAlunos, setModalListaAlunos] = useState(false);
+  const [alunoPendenteMatricula, setAlunoPendenteMatricula] = useState<any | null>(null);
+  const [modalConfirmacaoMatricula, setModalConfirmacaoMatricula] = useState(false);
+  const [confirmandoMatricula, setConfirmandoMatricula] = useState(false);
+  const [anoLetivoMatricula, setAnoLetivoMatricula] = useState("2027");
+  const [turmaMatricula, setTurmaMatricula] = useState("");
+  const [turnoMatricula, setTurnoMatricula] = useState("");
+  const [mensalidadeIntegralMatricula, setMensalidadeIntegralMatricula] = useState("");
+  const [descontoMatricula, setDescontoMatricula] = useState("0");
+  const [taxaMatriculaNova, setTaxaMatriculaNova] = useState("");
+  const [diaVencimentoMatricula, setDiaVencimentoMatricula] = useState("10");
+  const [cobrarPapelariaNova, setCobrarPapelariaNova] = useState(true);
+  const [cobrarLivrosNovo, setCobrarLivrosNovo] = useState(true);
+  const [observacoesMatriculaNova, setObservacoesMatriculaNova] = useState("");
   
   // --- CONTROLE DE ABAS DE STATUS ---
   const [abaAtiva, setAbaAtiva] = useState<'ativos' | 'transferidos'>('ativos');
@@ -586,6 +599,126 @@ export default function AlunosAdminPage() {
     });
   };
 
+  const mesesCobrancaNova = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+  const numeroFinanceiro = (v: string | number | null | undefined) => {
+    if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+    if (!v) return 0;
+    const n = Number(String(v).replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(n) ? n : 0;
+  };
+  const moedaNovaMatricula = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const dataISOHoje = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+  };
+  const dataVencimentoNova = (ano: number, mesIndex: number, dia: number) => {
+    const ultimo = new Date(ano, mesIndex + 1, 0).getDate();
+    return `${ano}-${String(mesIndex+1).padStart(2,"0")}-${String(Math.min(Math.max(dia,1),ultimo)).padStart(2,"0")}`;
+  };
+  const etapaLivrosNova = (nomeTurma: string) => {
+    const t = String(nomeTurma || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    if (["maternal", "jardim i", "jardim ii"].includes(t)) return { etapa: "Educação Infantil", valor: 570 };
+    if (["1o ano", "1º ano", "2o ano", "2º ano", "3o ano", "3º ano", "4o ano", "4º ano", "5o ano", "5º ano"].includes(t)) return { etapa: "Ensino Fundamental", valor: 670 };
+    return null;
+  };
+
+  async function confirmarNovaMatricula() {
+    if (cargo !== "Admin") return alert("Somente o administrador pode confirmar a matrícula.");
+    const aluno = alunoPendenteMatricula;
+    const ano = Number(anoLetivoMatricula);
+    const base = numeroFinanceiro(mensalidadeIntegralMatricula);
+    const desconto = numeroFinanceiro(descontoMatricula);
+    const taxa = numeroFinanceiro(taxaMatriculaNova);
+    const dia = Number(diaVencimentoMatricula);
+    const hoje = dataISOHoje();
+    if (!aluno?.id) return alert("Não foi possível identificar o aluno.");
+    if (!Number.isInteger(ano) || ano < 2020 || ano > 2100) return alert("Informe um ano letivo válido.");
+    if (!turmaMatricula) return alert("Selecione a turma do aluno.");
+    if (mensalidadeIntegralMatricula.trim() === "" || base < 0) return alert("Informe a mensalidade integral.");
+    if (desconto < 0 || desconto > base) return alert("O desconto fixo deve estar entre R$ 0,00 e o valor da mensalidade.");
+    if (taxa < 0) return alert("A taxa de matrícula não pode ser negativa.");
+    if (!Number.isInteger(dia) || dia < 1 || dia > 31) return alert("Informe um dia de vencimento entre 1 e 31.");
+    if (cobrarLivrosNovo && !etapaLivrosNova(turmaMatricula)) return alert("Não foi possível identificar o valor dos livros para esta turma.");
+
+    setConfirmandoMatricula(true);
+    try {
+      const mensalidadeLiquida = Math.max(0, Number((base - desconto).toFixed(2)));
+      const taxaFinal = taxa;
+      const { data: matriculaExistente, error: erroBuscaMatricula } = await supabase
+        .from("matriculas").select("id,situacao,tipo_matricula").eq("aluno_id", aluno.id).eq("ano_letivo", ano).order("id", { ascending: false }).limit(1);
+      if (erroBuscaMatricula) throw erroBuscaMatricula;
+      const matriculaAtual = matriculaExistente?.[0] || null;
+      if (matriculaAtual && matriculaAtual.tipo_matricula !== "nova") {
+        throw new Error("Já existe outro tipo de matrícula para este aluno neste ano letivo. Confira a ficha antes de prosseguir.");
+      }
+      const dadosMatricula = {
+        aluno_id: Number(aluno.id), ano_letivo: ano, tipo_matricula: "nova", turma: turmaMatricula,
+        turno: turnoMatricula || null, mensalidade_integral: base, mensalidade: mensalidadeLiquida,
+        desconto, vencimento: String(dia), taxa_matricula: taxaFinal, situacao: "confirmada",
+        data_matricula: hoje, data_confirmacao: hoje,
+        observacoes: observacoesMatriculaNova.trim() || `Nova matrícula confirmada para ${ano}.`,
+        updated_at: new Date().toISOString(),
+      };
+      let matriculaId: number;
+      if (matriculaAtual?.id) {
+        const { data, error } = await supabase.from("matriculas").update(dadosMatricula).eq("id", matriculaAtual.id).select("id").single();
+        if (error) throw error;
+        matriculaId = data.id;
+      } else {
+        const { data, error } = await supabase.from("matriculas").insert(dadosMatricula).select("id").single();
+        if (error) throw error;
+        matriculaId = data.id;
+      }
+
+      const { data: historico, error: erroHistorico } = await supabase.from("historico_pagamentos").select("id,tipo,descricao,mes_referencia,data_vencimento,status,valor_pago").eq("aluno_id", aluno.id);
+      if (erroHistorico) throw erroHistorico;
+      const ativos = (historico || []).filter((r: any) => !["cancelado", "estornado"].includes(String(r.status || "").toLowerCase()));
+      const novasCobrancas: any[] = [];
+      for (let i = 0; i < 12; i++) {
+        const mes = mesesCobrancaNova[i];
+        const descricao = `Mensalidade Escolar - ${mes}/${ano}`;
+        const existe = ativos.some((r: any) => {
+          if (String(r.tipo || "").toLowerCase() !== "mensalidade") return false;
+          const venc = String(r.data_vencimento || "").slice(0, 10);
+          const mesmaData = venc.startsWith(`${ano}-${String(i + 1).padStart(2, "0")}-`);
+          const mesmaCompetencia = String(r.mes_referencia || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() === mes.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+          return String(r.descricao || "").toLowerCase().includes(`${mes.toLowerCase()}/${ano}`) || (mesmaCompetencia && mesmaData);
+        });
+        if (existe) continue;
+        novasCobrancas.push({ aluno_id: Number(aluno.id), tipo: "mensalidade", descricao: mensalidadeLiquida === 0 ? `${descricao} (Bolsa integral)` : descricao,
+          mes_referencia: mes, valor_total: mensalidadeLiquida, valor_pago: 0, status: "pendente", data_pagamento: null,
+          data_vencimento: dataVencimentoNova(ano, i, dia), detalhes_metodos: { origem: "nova_matricula", ano_letivo: ano, matricula_id: matriculaId, desconto_fixo: desconto } });
+      }
+      const extras = [
+        ...(taxaFinal > 0 ? [{ tipo: "taxa_matricula", descricao: `Taxa de matrícula - ${ano}`, valor: taxaFinal, vencimento: hoje }] : []),
+        ...(cobrarPapelariaNova ? [{ tipo: "taxa_papelaria", descricao: `Taxa de papelaria - ${ano}`, valor: 300, vencimento: hoje }] : []),
+        ...(cobrarLivrosNovo ? [{ tipo: "livros", descricao: `Livros didáticos - ${ano}`, valor: etapaLivrosNova(turmaMatricula)!.valor, vencimento: dataVencimentoNova(ano, 0, dia) }] : []),
+      ];
+      for (const item of extras) {
+        const existe = ativos.some((r: any) => String(r.tipo).toLowerCase() === item.tipo && String(r.descricao || "").toLowerCase() === item.descricao.toLowerCase());
+        if (existe) continue;
+        novasCobrancas.push({ aluno_id: Number(aluno.id), tipo: item.tipo, descricao: item.descricao, mes_referencia: "Avulso",
+          valor_total: item.valor, valor_pago: 0, status: "pendente", data_pagamento: null, data_vencimento: item.vencimento,
+          detalhes_metodos: { origem: "nova_matricula", ano_letivo: ano, matricula_id: matriculaId } });
+      }
+      if (novasCobrancas.length) {
+        const { error } = await supabase.from("historico_pagamentos").insert(novasCobrancas);
+        if (error) throw error;
+      }
+      const { error: erroAluno } = await supabase.from("alunos").update({ turma: turmaMatricula, turno: turnoMatricula || null, valor: mensalidadeLiquida, vencimento: String(dia), status: "ativo" }).eq("id", aluno.id);
+      if (erroAluno) throw erroAluno;
+      setModalConfirmacaoMatricula(false);
+      setAlunoPendenteMatricula(null);
+      await buscarAlunos();
+      alert(`Matrícula de ${aluno.nome} confirmada para ${ano}. ${novasCobrancas.length} cobrança(s) nova(s) criada(s). As cobranças foram registradas como pendentes; nenhuma baixa ou recebimento foi realizado.`);
+    } catch (error: any) {
+      console.error("Erro ao confirmar nova matrícula:", error);
+      alert(`Não foi possível concluir a matrícula: ${error?.message || "Erro inesperado"}. Se a matrícula já foi gravada, retome a confirmação: o sistema verifica cobranças existentes para evitar duplicidade.`);
+    } finally {
+      setConfirmandoMatricula(false);
+    }
+  }
+
   async function salvarAluno(e: React.FormEvent) {
     if (ehVisitante) return;
     e.preventDefault();
@@ -622,15 +755,35 @@ export default function AlunosAdminPage() {
       };
 
       if (idEdicao) {
+        // Edição de aluno existente: mantém o fluxo atual, sem iniciar nova matrícula.
         const { error: errorUpdate } = await supabase.from('alunos').update(dadosParaEnviar).eq('id', idEdicao);
         if (errorUpdate) throw errorUpdate;
+        setModalAberto(false);
+        setModoEdicao(false);
       } else {
-        const { error: errorInsert } = await supabase.from('alunos').insert([{ ...dadosParaEnviar, status: 'pendente' }]);
+        // Novo aluno: salva somente o cadastro e recupera o ID para a próxima etapa.
+        // Nenhuma cobrança é criada neste momento.
+        const { data: alunoCriado, error: errorInsert } = await supabase
+          .from('alunos')
+          .insert([{ ...dadosParaEnviar, status: 'pendente' }])
+          .select('id, nome, turma, valor, vencimento')
+          .single();
         if (errorInsert) throw errorInsert;
+        if (!alunoCriado?.id) throw new Error('O cadastro foi salvo, mas não foi possível recuperar o ID do aluno.');
+
+        setAlunoPendenteMatricula(alunoCriado);
+        setAnoLetivoMatricula(String(new Date().getMonth() >= 10 ? new Date().getFullYear() + 1 : new Date().getFullYear()));
+        setTurmaMatricula(alunoCriado.turma || "");
+        setTurnoMatricula(turno || "");
+        setMensalidadeIntegralMatricula(alunoCriado.valor == null ? "" : String(alunoCriado.valor));
+        setDescontoMatricula("0");
+        setTaxaMatriculaNova(alunoCriado.valor == null ? "" : String(alunoCriado.valor));
+        setDiaVencimentoMatricula(String(alunoCriado.vencimento || "10"));
+        setModalAberto(false);
+        setModoEdicao(false);
+        setModalConfirmacaoMatricula(true);
       }
 
-      setModalAberto(false); 
-      setModoEdicao(false); 
       await buscarAlunos();
     } catch (error: any) { 
       alert("Erro ao salvar: " + (error.message || "Ocorreu um erro inesperado.")); 
@@ -818,6 +971,47 @@ export default function AlunosAdminPage() {
           </div>
         )}
 
+        {!ehVisitante && alunos.some((aluno) => aluno.status === 'pendente') && (
+          <section className="mb-5 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-black text-amber-950">Matrículas pendentes</h2>
+                <p className="mt-1 text-xs text-amber-800">Cadastros já salvos que ainda aguardam confirmação da matrícula.</p>
+              </div>
+              <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-black text-amber-900">
+                {alunos.filter((aluno) => aluno.status === 'pendente').length} pendente(s)
+              </span>
+            </div>
+            <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+              {alunos.filter((aluno) => aluno.status === 'pendente').map((aluno) => (
+                <div key={aluno.id} className="flex items-center justify-between gap-3 rounded-xl border border-amber-100 bg-white p-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-slate-800">{aluno.nome}</p>
+                    <p className="text-xs text-slate-500">{aluno.turma || 'Turma não informada'}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlunoPendenteMatricula({ id: aluno.id, nome: aluno.nome, turma: aluno.turma, valor: aluno.valor, vencimento: aluno.vencimento });
+                      setAnoLetivoMatricula(String(new Date().getMonth() >= 10 ? new Date().getFullYear() + 1 : new Date().getFullYear()));
+                      setTurmaMatricula(aluno.turma || "");
+                      setTurnoMatricula(aluno.turno || "");
+                      setMensalidadeIntegralMatricula(aluno.valor == null ? "" : String(aluno.valor));
+                      setDescontoMatricula("0");
+                      setTaxaMatriculaNova(aluno.valor == null ? "" : String(aluno.valor));
+                      setDiaVencimentoMatricula(String(aluno.vencimento || "10"));
+                      setModalConfirmacaoMatricula(true);
+                    }}
+                    className="shrink-0 rounded-lg bg-amber-600 px-3 py-2 text-[11px] font-black text-white transition hover:bg-amber-700"
+                  >
+                    Retomar matrícula
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {alunosFiltrados.length === 0 ? (
           <div className="text-center py-20 text-slate-400 font-bold uppercase tracking-widest text-sm">
             Nenhum aluno encontrado nesta categoria.
@@ -827,6 +1021,37 @@ export default function AlunosAdminPage() {
             {alunosFiltrados.map((aluno) => (
               <AlunoCard key={aluno.id} aluno={aluno} obterCorTurma={obterCorTurma} mWhatsApp={mWhatsApp} onAbrirFicha={abrirFicha} rotaPaginaCompleta={!ehVisitante} />
             ))}
+          </div>
+        )}
+
+        {modalConfirmacaoMatricula && alunoPendenteMatricula && (
+          <div className="fixed inset-0 z-[140] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-sm">
+            <section role="dialog" aria-modal="true" aria-labelledby="titulo-confirmacao-matricula" className="my-4 w-full max-w-3xl rounded-3xl bg-white p-5 shadow-2xl md:p-7">
+              <div className="mb-5 flex items-start justify-between gap-4">
+                <div><span className="inline-flex rounded-full bg-emerald-100 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-700">Cadastro salvo</span>
+                  <h2 id="titulo-confirmacao-matricula" className="mt-2 text-xl font-black text-slate-900">Confirmar matrícula</h2>
+                  <p className="mt-1 text-sm text-slate-500">Configure o ano letivo e os valores antes de gerar qualquer cobrança.</p></div>
+                <button type="button" disabled={confirmandoMatricula} onClick={() => setModalConfirmacaoMatricula(false)} className="rounded-xl px-3 py-2 text-slate-400 hover:bg-slate-100" aria-label="Fechar">✕</button>
+              </div>
+              <div className="mb-5 rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="font-black text-slate-800">{alunoPendenteMatricula.nome}</p><p className="mt-1 text-xs text-slate-500">Cadastro ID {alunoPendenteMatricula.id}</p></div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="text-xs font-bold text-slate-600">Ano letivo<input type="number" min="2020" max="2100" value={anoLetivoMatricula} onChange={e=>setAnoLetivoMatricula(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm" /></label>
+                <label className="text-xs font-bold text-slate-600">Turma<select value={turmaMatricula} onChange={e=>setTurmaMatricula(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm"><option value="">Selecione</option>{["Maternal","Jardim I","Jardim II","1º Ano","2º Ano","3º Ano","4º Ano","5º Ano"].map(t=><option key={t} value={t}>{t}</option>)}</select></label>
+                <label className="text-xs font-bold text-slate-600">Turno<select value={turnoMatricula} onChange={e=>setTurnoMatricula(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm"><option value="">Selecione</option><option value="Matutino">Matutino</option><option value="Vespertino">Vespertino</option><option value="Integral">Integral</option></select></label>
+                <label className="text-xs font-bold text-slate-600">Mensalidade integral (R$)<input type="number" min="0" step="0.01" value={mensalidadeIntegralMatricula} onChange={e=>{setMensalidadeIntegralMatricula(e.target.value); if(!taxaMatriculaNova) setTaxaMatriculaNova(e.target.value);}} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm" /></label>
+                <label className="text-xs font-bold text-slate-600">Desconto fixo mensal (R$)<input type="number" min="0" step="0.01" value={descontoMatricula} onChange={e=>setDescontoMatricula(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm" /></label>
+                <label className="text-xs font-bold text-slate-600">Taxa de matrícula (R$)<input type="number" min="0" step="0.01" value={taxaMatriculaNova} onChange={e=>setTaxaMatriculaNova(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm" /></label>
+                <label className="text-xs font-bold text-slate-600">Dia de vencimento<input type="number" min="1" max="31" value={diaVencimentoMatricula} onChange={e=>setDiaVencimentoMatricula(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm" /></label>
+                <div className="rounded-xl bg-blue-50 p-3 text-xs text-blue-900"><span className="font-bold">Mensalidade líquida</span><p className="mt-1 text-lg font-black">{moedaNovaMatricula(Math.max(0, numeroFinanceiro(mensalidadeIntegralMatricula)-numeroFinanceiro(descontoMatricula)))}</p></div>
+              </div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm"><input type="checkbox" checked={cobrarPapelariaNova} onChange={e=>setCobrarPapelariaNova(e.target.checked)} className="mt-1"/><span><strong>Papelaria — R$ 300,00</strong><small className="mt-1 block text-xs text-slate-500">Vencimento na data da confirmação.</small></span></label>
+                <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm"><input type="checkbox" checked={cobrarLivrosNovo} onChange={e=>setCobrarLivrosNovo(e.target.checked)} className="mt-1"/><span><strong>Livros — {turmaMatricula && etapaLivrosNova(turmaMatricula) ? moedaNovaMatricula(etapaLivrosNova(turmaMatricula)!.valor) : "selecione a turma"}</strong><small className="mt-1 block text-xs text-slate-500">Vencimento em janeiro do ano letivo, no dia escolhido.</small></span></label>
+              </div>
+              <label className="mt-4 block text-xs font-bold text-slate-600">Observações (opcional)<textarea value={observacoesMatriculaNova} onChange={e=>setObservacoesMatriculaNova(e.target.value)} rows={2} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm" /></label>
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Ao confirmar, serão criadas até 12 mensalidades (janeiro a dezembro) e as cobranças selecionadas. Todas serão registradas como <strong>pendentes</strong>. Nenhum pagamento será baixado automaticamente. Fechar esta janela mantém o aluno pendente e permite retomar depois.</div>
+              <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" disabled={confirmandoMatricula} onClick={()=>setModalConfirmacaoMatricula(false)} className="rounded-xl border border-slate-200 px-4 py-3 text-xs font-black text-slate-600">Continuar depois</button><button type="button" disabled={confirmandoMatricula || cargo !== "Admin"} onClick={confirmarNovaMatricula} className="rounded-xl bg-blue-600 px-5 py-3 text-xs font-black text-white disabled:opacity-50">{confirmandoMatricula ? "Confirmando..." : "Confirmar matrícula e gerar cobranças"}</button></div>
+            </section>
           </div>
         )}
 
